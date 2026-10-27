@@ -22,7 +22,29 @@ function writeIds(key, ids) {
   } catch {}
 }
 
+// { [prNumber]: ISO time it was marked }
+function readMarks() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem('mdc.markedReviewed') ?? '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeMarks(marks) {
+  try {
+    localStorage.setItem('mdc.markedReviewed', JSON.stringify(marks));
+  } catch {}
+}
+
 const store = {
+  marks: readMarks,
+  mark: (n) => writeMarks({ ...readMarks(), [n]: new Date().toISOString() }),
+  unmark: (n) => {
+    const { [n]: _, ...rest } = readMarks();
+    writeMarks(rest);
+  },
   pinned: () => readIds('mdc.pinnedPrs'),
   hidden: () => readIds('mdc.hiddenPrs'),
   pin: (n) => writeIds('mdc.pinnedPrs', [...store.pinned(), n]),
@@ -146,14 +168,29 @@ function myReviewBadge({ review }) {
   return badge(`${label} · ${ago(review.submittedAt)}`, 'mine', new Date(review.submittedAt).toLocaleString());
 }
 
+// The newest of my GitHub review and my manual mark, so "updated since" compares against both.
+function lastReviewedAt({ pr, markedAt }) {
+  const times = [pr.myReview?.submittedAt, markedAt].filter(Boolean).map((t) => new Date(t).getTime());
+  return times.length ? Math.max(...times) : null;
+}
+
+// Submitting a review bumps updatedAt itself, so ignore activity within a minute of it.
+const ACTIVITY_GRACE_MS = 60 * 1000;
+
 function prRow({ pr, section }) {
   const hidden = store.hidden().includes(pr.number);
   const worktree = worktreeForBranch(pr.branch);
   const folder = worktree?.path;
   const ciFailing = pr.ci === 'FAILURE' || pr.ci === 'ERROR';
+  const isMine = pr.author === state.viewer;
+  const markedAt = store.marks()[pr.number];
+  const reviewedAt = lastReviewedAt({ pr, markedAt });
+  const updatedSince = reviewedAt !== null && new Date(pr.updatedAt).getTime() - reviewedAt > ACTIVITY_GRACE_MS;
 
   const badges = [
     myReviewBadge({ review: pr.myReview }),
+    markedAt && badge(`Marked reviewed · ${ago(markedAt)}`, 'mine', new Date(markedAt).toLocaleString()),
+    updatedSince && badge('Updated since your review', 'warn'),
     pr.isDraft && badge('Draft'),
     pr.ci && badge(`CI ${pr.ci.toLowerCase()}`, CI_TONE[pr.ci] ?? 'neutral'),
     REVIEW_LABEL[pr.reviewDecision] && badge(...REVIEW_LABEL[pr.reviewDecision]),
@@ -163,9 +200,9 @@ function prRow({ pr, section }) {
   ];
 
   const actions = [];
-  if (pr.author !== state.viewer) {
-    const reviewLabel = pr.myReview ? 'Re-review' : 'Review';
-    actions.push(claudeButton({ label: reviewLabel, folder, prompt: `Use \`/review-like bjimz #${pr.number}\`` }));
+  if (!isMine) {
+    const reviewLabel = pr.myReview || markedAt ? 'Re-review' : 'Review';
+    actions.push(claudeButton({ label: reviewLabel, folder, prompt: ` review-like bjimz #${pr.number}` }));
   } else {
     actions.push(
       claudeButton({ label: 'Address review', folder, prompt: `Address the review feedback on PR #${pr.number} (${pr.url}).` }),
@@ -177,6 +214,15 @@ function prRow({ pr, section }) {
     }
   }
   if (pr.previewUrl) actions.push(el('a', { class: 'btn', href: pr.previewUrl, target: '_blank', rel: 'noreferrer' }, 'Preview'));
+
+  if (!isMine) {
+    const onMark = () => {
+      markedAt ? store.unmark(pr.number) : store.mark(pr.number);
+      renderPrs();
+    };
+    const markLabel = markedAt ? 'Unmark reviewed' : 'Mark reviewed';
+    actions.push(el('button', { type: 'button', class: 'btn mark', onclick: onMark }, markLabel));
+  }
 
   const removeLabel = section === 'pinned' ? 'Unpin' : hidden ? 'Unhide' : 'Hide';
   const onRemove = () => {
@@ -209,11 +255,13 @@ function renderPrs() {
   }
   const showHidden = $('#show-hidden').checked;
   const hidden = store.hidden();
+  const marks = store.marks();
+  const markedRequests = state.prs.review.filter((pr) => marks[pr.number]);
   const seen = new Set();
   const sections = [
     ['Mine', 'mine', state.prs.mine],
-    ['Review requested', 'review', state.prs.review],
-    ['Reviewed by me', 'reviewed', state.prs.reviewed],
+    ['Review requested', 'review', state.prs.review.filter((pr) => !marks[pr.number])],
+    ['Reviewed by me', 'reviewed', [...markedRequests, ...state.prs.reviewed]],
     ['Pinned', 'pinned', state.prs.pinned],
   ].map(([label, key, prs]) => {
     const rows = prs

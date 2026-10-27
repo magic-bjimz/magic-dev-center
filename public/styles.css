@@ -687,3 +687,8 @@ body {
     right: 12px;
   }
 }
+
+.btn.mark {
+  border-color: var(--mine);
+  color: var(--mine);
+}
