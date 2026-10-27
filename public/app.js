@@ -1,0 +1,508 @@
+const $ = (sel) => document.querySelector(sel);
+const REFRESH_MS = 2 * 60 * 1000;
+
+const state = { repoRoot: '', viewer: '', prs: null, worktrees: [], sizes: {}, linear: null };
+
+// localStorage
+
+function readIds(key) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter(Number.isInteger) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeIds(key, ids) {
+  try {
+    localStorage.setItem(key, JSON.stringify([...new Set(ids)]));
+  } catch {}
+}
+
+const store = {
+  pinned: () => readIds('mdc.pinnedPrs'),
+  hidden: () => readIds('mdc.hiddenPrs'),
+  pin: (n) => writeIds('mdc.pinnedPrs', [...store.pinned(), n]),
+  unpin: (n) => writeIds('mdc.pinnedPrs', store.pinned().filter((x) => x !== n)),
+  hide: (n) => writeIds('mdc.hiddenPrs', [...store.hidden(), n]),
+  unhide: (n) => writeIds('mdc.hiddenPrs', store.hidden().filter((x) => x !== n)),
+};
+
+// helpers
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => ({ error: res.statusText }));
+  if (!res.ok) throw new Error(body.error ?? res.statusText);
+  return body;
+}
+
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function badge(text, tone = 'neutral', title) {
+  return el('span', { class: `badge ${tone}`, title }, text);
+}
+
+function claudeLink({ folder, prompt }) {
+  const params = new URLSearchParams();
+  if (prompt) params.set('q', prompt);
+  params.append('folder', folder || state.repoRoot);
+  return `claude://code/new?${params.toString()}`;
+}
+
+function claudeButton({ label, folder, prompt }) {
+  return el('a', { class: 'btn claude', href: claudeLink({ folder, prompt }), title: prompt || `Open ${folder}` }, label);
+}
+
+function ago(iso) {
+  if (!iso) return '';
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+function formatBytes(bytes) {
+  if (bytes === null || bytes === undefined) return '';
+  const gb = bytes / 1024 ** 3;
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
+}
+
+function worktreeForBranch(branch) {
+  return state.worktrees.find((w) => !w.isMain && !w.missing && w.branch === branch);
+}
+
+function worktreeForTicket(identifier) {
+  const id = identifier.toLowerCase();
+  return state.worktrees.find(
+    (w) => !w.isMain && !w.missing && (w.branch?.toLowerCase() === id || w.path.toLowerCase().endsWith(`/${id}`)),
+  );
+}
+
+function confirmDialog({ title, body, okLabel }) {
+  const dialog = $('#confirm');
+  $('#confirm-title').textContent = title;
+  $('#confirm-body').replaceChildren(body);
+  $('#confirm-ok').textContent = okLabel;
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true });
+  });
+}
+
+function errorBox(message) {
+  return el('p', { class: 'error' }, message);
+}
+
+// services
+
+async function loadServices() {
+  try {
+    const services = await api('/api/services');
+    $('#services').replaceChildren(
+      ...services.map((s) =>
+        el('span', { class: `svc ${s.up ? 'up' : 'down'}`, title: `:${s.port}` }, el('i'), `${s.name} :${s.port}`),
+      ),
+    );
+  } catch (err) {
+    $('#services').replaceChildren(errorBox(err.message));
+  }
+}
+
+// PRs
+
+const CI_TONE = { SUCCESS: 'good', FAILURE: 'bad', ERROR: 'bad', PENDING: 'warn', EXPECTED: 'warn' };
+const REVIEW_LABEL = { APPROVED: ['Approved', 'good'], CHANGES_REQUESTED: ['Changes requested', 'bad'] };
+
+function prRow({ pr, section }) {
+  const hidden = store.hidden().includes(pr.number);
+  const worktree = worktreeForBranch(pr.branch);
+  const folder = worktree?.path;
+  const ciFailing = pr.ci === 'FAILURE' || pr.ci === 'ERROR';
+
+  const badges = [
+    pr.isDraft && badge('Draft'),
+    pr.ci && badge(`CI ${pr.ci.toLowerCase()}`, CI_TONE[pr.ci] ?? 'neutral'),
+    REVIEW_LABEL[pr.reviewDecision] && badge(...REVIEW_LABEL[pr.reviewDecision]),
+    pr.mergeable === 'CONFLICTING' && badge('Conflicts', 'bad'),
+    pr.state && pr.state !== 'OPEN' && badge(pr.state.toLowerCase(), 'neutral'),
+    worktree && badge('worktree', 'info', worktree.path),
+  ];
+
+  const actions = [];
+  if (pr.author !== state.viewer) {
+    actions.push(claudeButton({ label: 'Review', folder, prompt: `Review PR #${pr.number} (${pr.url}).` }));
+  } else {
+    actions.push(
+      claudeButton({ label: 'Address review', folder, prompt: `Address the review feedback on PR #${pr.number} (${pr.url}).` }),
+    );
+    if (ciFailing) {
+      actions.push(
+        claudeButton({ label: 'Fix CI', folder, prompt: `CI is failing on PR #${pr.number} (${pr.url}). Diagnose and fix it.` }),
+      );
+    }
+  }
+  if (pr.previewUrl) actions.push(el('a', { class: 'btn', href: pr.previewUrl, target: '_blank', rel: 'noreferrer' }, 'Preview'));
+
+  const removeLabel = section === 'pinned' ? 'Unpin' : hidden ? 'Unhide' : 'Hide';
+  const onRemove = () => {
+    if (section === 'pinned') store.unpin(pr.number);
+    else if (hidden) store.unhide(pr.number);
+    else store.hide(pr.number);
+    section === 'pinned' ? loadPrs() : renderPrs();
+  };
+  actions.push(el('button', { type: 'button', class: 'btn ghost', onclick: onRemove }, removeLabel));
+
+  return el(
+    'div',
+    { class: `row ${hidden ? 'is-hidden' : ''}` },
+    el(
+      'div',
+      { class: 'row-main' },
+      el('a', { href: pr.url, target: '_blank', rel: 'noreferrer', class: 'title' }, `#${pr.number} ${pr.title}`),
+      el('div', { class: 'meta' }, el('span', { class: 'muted' }, `${pr.author} · ${ago(pr.updatedAt)}`), badges),
+    ),
+    el('div', { class: 'row-actions' }, actions),
+  );
+}
+
+function renderPrs() {
+  const target = $('#prs');
+  if (!state.prs) return;
+  if (state.prs.error) {
+    target.replaceChildren(errorBox(state.prs.error));
+    return;
+  }
+  const showHidden = $('#show-hidden').checked;
+  const hidden = store.hidden();
+  const seen = new Set();
+  const sections = [
+    ['Mine', 'mine', state.prs.mine],
+    ['Review requested', 'review', state.prs.review],
+    ['Pinned', 'pinned', state.prs.pinned],
+  ].map(([label, key, prs]) => {
+    const rows = prs
+      .filter((pr) => !seen.has(pr.number) && (seen.add(pr.number), true))
+      .filter((pr) => key === 'pinned' || showHidden || !hidden.includes(pr.number))
+      .map((pr) => prRow({ pr, section: key }));
+    return el(
+      'div',
+      { class: 'group' },
+      el('h3', {}, label, el('span', { class: 'count' }, rows.length)),
+      rows.length ? rows : el('p', { class: 'muted empty' }, 'None'),
+    );
+  });
+  target.replaceChildren(...sections);
+}
+
+async function loadPrs() {
+  try {
+    state.prs = await api(`/api/prs?pinned=${store.pinned().join(',')}`);
+  } catch (err) {
+    state.prs = { error: err.message };
+  }
+  renderPrs();
+}
+
+let searchTimer;
+let searchSeq = 0;
+function setupSearch() {
+  const input = $('#pr-search');
+  const results = $('#pr-search-results');
+  const close = () => {
+    results.hidden = true;
+  };
+
+  input.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    const q = input.value.trim();
+    if (!q) return close();
+    searchTimer = setTimeout(async () => {
+      const seq = ++searchSeq;
+      try {
+        const prs = await api(`/api/prs/search?q=${encodeURIComponent(q)}`);
+        if (seq !== searchSeq) return;
+        const pinned = store.pinned();
+        results.replaceChildren(
+          ...(prs.length
+            ? prs.map((pr) =>
+                el(
+                  'li',
+                  {},
+                  el('span', { class: 'result-title' }, `#${pr.number} ${pr.title}`, el('span', { class: 'muted' }, ` ${pr.author}`)),
+                  pinned.includes(pr.number)
+                    ? el('span', { class: 'muted' }, 'Pinned')
+                    : el(
+                        'button',
+                        {
+                          type: 'button',
+                          class: 'btn',
+                          onclick: () => {
+                            store.pin(pr.number);
+                            store.unhide(pr.number);
+                            input.value = '';
+                            close();
+                            loadPrs();
+                          },
+                        },
+                        'Add',
+                      ),
+                ),
+              )
+            : [el('li', { class: 'muted' }, 'No open PRs match')]),
+        );
+        results.hidden = false;
+      } catch (err) {
+        results.replaceChildren(el('li', { class: 'error' }, err.message));
+        results.hidden = false;
+      }
+    }, 250);
+  });
+  input.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.search')) close();
+  });
+}
+
+// worktrees
+
+function renderWorktrees() {
+  const rows = state.worktrees.map((w) => {
+    const badges = [
+      w.isMain && badge('main', 'info'),
+      w.missing && badge('directory missing', 'bad'),
+      w.dirty > 0 && badge(`${w.dirty} uncommitted`, 'warn'),
+      w.pr && badge(`PR #${w.pr.number} ${w.pr.state.toLowerCase()}`, w.pr.state === 'OPEN' ? 'good' : 'neutral'),
+      w.stale && badge('stale', 'bad'),
+    ];
+    const size = formatBytes(state.sizes[w.path]);
+    const actions = [];
+    if (!w.missing) actions.push(claudeButton({ label: 'Open in Claude', folder: w.path }));
+    if (!w.isMain) {
+      actions.push(el('button', { type: 'button', class: 'btn danger-outline', onclick: () => removeWorktree(w) }, 'Deep remove'));
+    }
+    return el(
+      'div',
+      { class: 'row' },
+      el(
+        'div',
+        { class: 'row-main' },
+        el('span', { class: 'title' }, w.branch ?? `(detached ${w.head.slice(0, 8)})`),
+        el(
+          'div',
+          { class: 'meta' },
+          el('span', { class: 'muted mono' }, w.path.replace(state.repoRoot, '.') || '.'),
+          size && el('span', { class: 'muted' }, size),
+          w.lastCommit && el('span', { class: 'muted' }, `last commit ${ago(w.lastCommit)}`),
+          badges,
+        ),
+      ),
+      el('div', { class: 'row-actions' }, actions),
+    );
+  });
+  $('#worktrees').replaceChildren(...rows);
+}
+
+function worktreeList(items) {
+  return el(
+    'ul',
+    { class: 'confirm-list' },
+    items.map((w) => el('li', {}, el('code', {}, w.path.replace(state.repoRoot, '.')), w.branch ? ` (branch ${w.branch})` : '')),
+  );
+}
+
+async function removeWorktree(w) {
+  const body = el(
+    'div',
+    {},
+    el('p', {}, 'Runs git worktree remove --force, then git branch -D. The remote branch is untouched.'),
+    worktreeList([w]),
+    w.dirty > 0 && el('p', { class: 'error' }, `${w.dirty} uncommitted changes will be lost.`),
+  );
+  if (!(await confirmDialog({ title: 'Deep remove worktree?', body, okLabel: 'Remove' }))) return;
+  try {
+    const { steps } = await api('/api/worktrees/remove', { method: 'POST', body: JSON.stringify({ path: w.path }) });
+    flash(steps.join('\n'));
+  } catch (err) {
+    flash(err.message, true);
+  }
+  await loadWorktrees();
+}
+
+async function runPrune() {
+  let preview;
+  try {
+    preview = await api('/api/worktrees/prune-preview');
+  } catch (err) {
+    return flash(err.message, true);
+  }
+  if (!preview.remove.length) {
+    const extra = preview.skippedDirty.length ? ` ${preview.skippedDirty.length} stale but dirty, left alone.` : '';
+    return flash(`Nothing to prune.${extra}`);
+  }
+  const body = el(
+    'div',
+    {},
+    el('p', {}, 'Removes these worktrees and their local branches (PR merged/closed or directory missing):'),
+    worktreeList(preview.remove),
+    preview.skippedDirty.length > 0 && el('p', { class: 'muted' }, 'Skipped, uncommitted changes:'),
+    preview.skippedDirty.length > 0 && worktreeList(preview.skippedDirty),
+  );
+  if (!(await confirmDialog({ title: `Prune ${preview.remove.length} worktree(s)?`, body, okLabel: 'Prune' }))) return;
+  try {
+    const { report } = await api('/api/worktrees/prune', { method: 'POST', body: '{}' });
+    flash(report.map((r) => `${r.ok ? 'OK' : 'SKIP'} ${r.branch ?? r.path}: ${r.detail}`).join('\n'), report.some((r) => !r.ok));
+  } catch (err) {
+    flash(err.message, true);
+  }
+  await loadWorktrees();
+}
+
+async function loadWorktrees() {
+  try {
+    state.worktrees = await api('/api/worktrees');
+    renderWorktrees();
+  } catch (err) {
+    $('#worktrees').replaceChildren(errorBox(err.message));
+  }
+  api('/api/worktrees/sizes')
+    .then((sizes) => {
+      state.sizes = sizes;
+      renderWorktrees();
+    })
+    .catch(() => {});
+}
+
+// Linear
+
+function renderLinear() {
+  const target = $('#linear');
+  const { linear } = state;
+  if (!linear) return;
+  if (linear.error === 'no_key') {
+    target.replaceChildren(
+      el(
+        'div',
+        { class: 'notice' },
+        el('p', {}, 'No Linear API key.'),
+        el('p', { class: 'muted' }, 'Create one in Linear: Settings, Security & access, Personal API keys. Paste it into:'),
+        el('code', {}, '~/Source/MagicSchoolAi/magic-dev-center/.env'),
+        el('pre', {}, 'LINEAR_API_KEY=lin_api_...'),
+        el('p', { class: 'muted' }, 'Then restart the server: ./scripts/agent.sh restart'),
+      ),
+    );
+    return;
+  }
+  if (linear.error) {
+    target.replaceChildren(errorBox(linear.error));
+    return;
+  }
+  const groups = new Map();
+  for (const issue of [...linear.issues].sort((a, b) => b.state.position - a.state.position)) {
+    if (!groups.has(issue.state.name)) groups.set(issue.state.name, []);
+    groups.get(issue.state.name).push(issue);
+  }
+  const sections = [...groups].map(([name, issues]) =>
+    el(
+      'div',
+      { class: 'group' },
+      el('h3', {}, name, el('span', { class: 'count' }, issues.length)),
+      issues.map((issue) => {
+        const worktree = worktreeForTicket(issue.identifier);
+        return el(
+          'div',
+          { class: 'row' },
+          el(
+            'div',
+            { class: 'row-main' },
+            el('a', { href: issue.url, target: '_blank', rel: 'noreferrer', class: 'title' }, `${issue.identifier} ${issue.title}`),
+            el(
+              'div',
+              { class: 'meta' },
+              issue.priority > 0 && badge(issue.priorityLabel, issue.priority <= 2 ? 'warn' : 'neutral'),
+              issue.cycle && badge(`Cycle ${issue.cycle.number}`),
+              worktree && badge('worktree', 'info', worktree.path),
+              el('span', { class: 'muted' }, ago(issue.updatedAt)),
+            ),
+          ),
+          el(
+            'div',
+            { class: 'row-actions' },
+            claudeButton({
+              label: worktree ? 'Resume' : 'Start work',
+              folder: worktree?.path,
+              prompt: `Start work on ${issue.identifier}: ${issue.title} (${issue.url}). Read the ticket and its comments first.`,
+            }),
+          ),
+        );
+      }),
+    ),
+  );
+  target.replaceChildren(...(sections.length ? sections : [el('p', { class: 'muted' }, 'No open tickets assigned.')]));
+}
+
+async function loadLinear() {
+  try {
+    state.linear = await api('/api/linear');
+  } catch (err) {
+    state.linear = { error: err.message, issues: [] };
+  }
+  renderLinear();
+}
+
+// shell
+
+let flashTimer;
+function flash(message, isError = false) {
+  let node = $('#flash');
+  if (!node) {
+    node = el('pre', { id: 'flash' });
+    document.body.append(node);
+  }
+  node.textContent = message;
+  node.className = isError ? 'error' : '';
+  node.hidden = false;
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    node.hidden = true;
+  }, 8000);
+}
+
+async function refreshAll() {
+  $('#refresh').disabled = true;
+  await Promise.all([loadServices(), loadWorktrees().then(() => Promise.all([loadPrs(), loadLinear()]))]);
+  $('#updated').textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  $('#refresh').disabled = false;
+}
+
+async function init() {
+  const meta = await api('/api/meta');
+  state.repoRoot = meta.repoRoot;
+  state.viewer = meta.viewer;
+  setupSearch();
+  $('#refresh').addEventListener('click', refreshAll);
+  $('#show-hidden').addEventListener('change', renderPrs);
+  $('#prune').addEventListener('click', runPrune);
+  await refreshAll();
+  setInterval(refreshAll, REFRESH_MS);
+}
+
+init();

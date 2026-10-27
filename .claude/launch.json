@@ -1,0 +1,9 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "magic-dev-center",
+      "url": "http://localhost:4600"
+    }
+  ]
+}
