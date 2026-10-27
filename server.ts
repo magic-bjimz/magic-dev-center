@@ -79,7 +79,9 @@ Bun.serve({
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     if (name.includes('..') || name.includes('/')) return new Response('Not found', { status: 404 });
     const file = Bun.file(join(PUBLIC_DIR, name));
-    return (await file.exists()) ? new Response(file) : new Response('Not found', { status: 404 });
+    if (!(await file.exists())) return new Response('Not found', { status: 404 });
+    const headers = name.endsWith('.webmanifest') ? { 'Content-Type': 'application/manifest+json' } : undefined;
+    return new Response(file, { headers });
   },
 });
 
