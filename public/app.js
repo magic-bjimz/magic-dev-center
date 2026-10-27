@@ -22,29 +22,31 @@ function writeIds(key, ids) {
   } catch {}
 }
 
-// { [prNumber]: ISO time it was marked }
-function readMarks() {
+// GitHub sets each PR's starting review state. These overrides are what I set here, and win.
+// { [prNumber]: { state: 'reviewed' | 'requested', at: ISO time } }
+function readReviewStates() {
   try {
-    const parsed = JSON.parse(localStorage.getItem('mdc.markedReviewed') ?? '{}');
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    const raw = localStorage.getItem('mdc.reviewState');
+    if (raw !== null) return JSON.parse(raw) ?? {};
+    // One-time carry over of marks from the earlier "mdc.markedReviewed" format.
+    const old = JSON.parse(localStorage.getItem('mdc.markedReviewed') ?? '{}') ?? {};
+    return Object.fromEntries(Object.entries(old).map(([n, at]) => [n, { state: 'reviewed', at }]));
   } catch {
     return {};
   }
 }
 
-function writeMarks(marks) {
+function writeReviewStates(states) {
   try {
-    localStorage.setItem('mdc.markedReviewed', JSON.stringify(marks));
+    localStorage.setItem('mdc.reviewState', JSON.stringify(states));
+    localStorage.removeItem('mdc.markedReviewed');
   } catch {}
 }
 
 const store = {
-  marks: readMarks,
-  mark: (n) => writeMarks({ ...readMarks(), [n]: new Date().toISOString() }),
-  unmark: (n) => {
-    const { [n]: _, ...rest } = readMarks();
-    writeMarks(rest);
-  },
+  reviewStates: readReviewStates,
+  setReviewState: (n, reviewState) =>
+    writeReviewStates({ ...readReviewStates(), [n]: { state: reviewState, at: new Date().toISOString() } }),
   pinned: () => readIds('mdc.pinnedPrs'),
   hidden: () => readIds('mdc.hiddenPrs'),
   pin: (n) => writeIds('mdc.pinnedPrs', [...store.pinned(), n]),
@@ -168,8 +170,16 @@ function myReviewBadge({ review }) {
   return badge(`${label} · ${ago(review.submittedAt)}`, 'mine', new Date(review.submittedAt).toLocaleString());
 }
 
-// The newest of my GitHub review and my manual mark, so "updated since" compares against both.
-function lastReviewedAt({ pr, markedAt }) {
+// My override wins, unless I submitted a GitHub review after setting it.
+function effectiveReviewState({ pr, origin, overrides }) {
+  const override = overrides[pr.number];
+  const reviewedAfter = override && pr.myReview && new Date(pr.myReview.submittedAt) > new Date(override.at);
+  return override && !reviewedAfter ? override.state : origin;
+}
+
+// The newest of my GitHub review and my "reviewed" override, so "updated since" compares against both.
+function lastReviewedAt({ pr, override }) {
+  const markedAt = override?.state === 'reviewed' ? override.at : null;
   const times = [pr.myReview?.submittedAt, markedAt].filter(Boolean).map((t) => new Date(t).getTime());
   return times.length ? Math.max(...times) : null;
 }
@@ -177,19 +187,18 @@ function lastReviewedAt({ pr, markedAt }) {
 // Submitting a review bumps updatedAt itself, so ignore activity within a minute of it.
 const ACTIVITY_GRACE_MS = 60 * 1000;
 
-function prRow({ pr, section }) {
+function prRow({ pr, section, reviewState }) {
   const hidden = store.hidden().includes(pr.number);
   const worktree = worktreeForBranch(pr.branch);
   const folder = worktree?.path;
   const ciFailing = pr.ci === 'FAILURE' || pr.ci === 'ERROR';
   const isMine = pr.author === state.viewer;
-  const markedAt = store.marks()[pr.number];
-  const reviewedAt = lastReviewedAt({ pr, markedAt });
+  const reviewed = reviewState === 'reviewed';
+  const reviewedAt = reviewed ? lastReviewedAt({ pr, override: store.reviewStates()[pr.number] }) : null;
   const updatedSince = reviewedAt !== null && new Date(pr.updatedAt).getTime() - reviewedAt > ACTIVITY_GRACE_MS;
 
   const badges = [
     myReviewBadge({ review: pr.myReview }),
-    markedAt && badge(`Marked reviewed · ${ago(markedAt)}`, 'mine', new Date(markedAt).toLocaleString()),
     updatedSince && badge('Updated since your review', 'warn'),
     pr.isDraft && badge('Draft'),
     pr.ci && badge(`CI ${pr.ci.toLowerCase()}`, CI_TONE[pr.ci] ?? 'neutral'),
@@ -201,7 +210,7 @@ function prRow({ pr, section }) {
 
   const actions = [];
   if (!isMine) {
-    const reviewLabel = pr.myReview || markedAt ? 'Re-review' : 'Review';
+    const reviewLabel = pr.myReview || reviewed ? 'Re-review' : 'Review';
     actions.push(claudeButton({ label: reviewLabel, folder, prompt: ` review-like bjimz #${pr.number}` }));
   } else {
     actions.push(
@@ -217,10 +226,10 @@ function prRow({ pr, section }) {
 
   if (!isMine) {
     const onMark = () => {
-      markedAt ? store.unmark(pr.number) : store.mark(pr.number);
+      store.setReviewState(pr.number, reviewed ? 'requested' : 'reviewed');
       renderPrs();
     };
-    const markLabel = markedAt ? 'Unmark reviewed' : 'Mark reviewed';
+    const markLabel = reviewed ? 'Unmark reviewed' : 'Mark reviewed';
     actions.push(el('button', { type: 'button', class: 'btn mark', onclick: onMark }, markLabel));
   }
 
@@ -255,19 +264,34 @@ function renderPrs() {
   }
   const showHidden = $('#show-hidden').checked;
   const hidden = store.hidden();
-  const marks = store.marks();
-  const markedRequests = state.prs.review.filter((pr) => marks[pr.number]);
+  const overrides = store.reviewStates();
+
+  // Each PR I didn't write gets one review state: GitHub's list sets the start, my override wins.
+  const reviewStateOf = new Map();
+  for (const [prs, origin] of [
+    [state.prs.review, 'requested'],
+    [state.prs.reviewed, 'reviewed'],
+    [state.prs.pinned, null],
+  ]) {
+    for (const pr of prs) {
+      if (pr.author === state.viewer || reviewStateOf.has(pr.number)) continue;
+      reviewStateOf.set(pr.number, effectiveReviewState({ pr, origin, overrides }));
+    }
+  }
+  const all = [...state.prs.review, ...state.prs.reviewed, ...state.prs.pinned];
+  const inState = (wanted) => all.filter((pr) => reviewStateOf.get(pr.number) === wanted);
+
   const seen = new Set();
   const sections = [
     ['Mine', 'mine', state.prs.mine],
-    ['Review requested', 'review', state.prs.review.filter((pr) => !marks[pr.number])],
-    ['Reviewed by me', 'reviewed', [...markedRequests, ...state.prs.reviewed]],
+    ['Review requested', 'review', inState('requested')],
+    ['Reviewed by me', 'reviewed', inState('reviewed')],
     ['Pinned', 'pinned', state.prs.pinned],
   ].map(([label, key, prs]) => {
     const rows = prs
       .filter((pr) => !seen.has(pr.number) && (seen.add(pr.number), true))
       .filter((pr) => key === 'pinned' || showHidden || !hidden.includes(pr.number))
-      .map((pr) => prRow({ pr, section: key }));
+      .map((pr) => prRow({ pr, section: key, reviewState: reviewStateOf.get(pr.number) ?? null }));
     return el(
       'div',
       { class: 'group' },
