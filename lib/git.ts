@@ -65,20 +65,21 @@ export async function worktreeSizes({ force }: { force: boolean }) {
   return sizeCache.sizes;
 }
 
-export async function deepRemove({ path }: { path: string }) {
+export async function deepRemove({ path, requireClean }: { path: string; requireClean: boolean }) {
   const target = (await listRaw()).find((w) => w.path === path);
   if (!target) throw new HttpError(400, 'Path is not a known worktree');
   if (target.isMain) throw new HttpError(400, 'Refusing to remove the main worktree');
   if (target.path === REPO_ROOT) throw new HttpError(400, 'Refusing to remove the repo root');
-
-  const steps: string[] = [];
-  if (existsSync(target.path)) {
-    await runOrThrow({ cmd: ['git', 'worktree', 'remove', '--force', target.path] });
-    steps.push(`removed ${target.path}`);
-  } else {
-    await runOrThrow({ cmd: ['git', 'worktree', 'prune'] });
-    steps.push(`pruned missing ${target.path}`);
+  if (requireClean && existsSync(target.path)) {
+    const dirty = await dirtyCount(target);
+    if (dirty !== 0) throw new HttpError(409, `Skipped: ${dirty ?? 'unknown'} uncommitted changes`);
   }
+
+  // Also handles a missing directory, and only touches this worktree. `git worktree prune`
+  // would drop every missing worktree at once and leave their branches behind.
+  const missing = !existsSync(target.path);
+  await runOrThrow({ cmd: ['git', 'worktree', 'remove', '--force', target.path] });
+  const steps = [missing ? `cleared missing ${target.path}` : `removed ${target.path}`];
   if (target.branch) {
     const { code, stderr } = await run({ cmd: ['git', 'branch', '-D', target.branch] });
     steps.push(code === 0 ? `deleted branch ${target.branch}` : `branch ${target.branch} not deleted: ${stderr.trim()}`);
@@ -94,24 +95,6 @@ export async function prunePreview() {
     remove: stale.filter((w) => w.missing || w.dirty === 0),
     skippedDirty: stale.filter((w) => !w.missing && (w.dirty ?? 1) > 0),
   };
-}
-
-export async function prune() {
-  const { remove, skippedDirty } = await prunePreview();
-  const report: { path: string; branch: string | null; ok: boolean; detail: string }[] = [];
-  for (const w of remove) {
-    try {
-      const steps = await deepRemove({ path: w.path });
-      report.push({ path: w.path, branch: w.branch, ok: true, detail: steps.join('; ') });
-    } catch (err) {
-      report.push({ path: w.path, branch: w.branch, ok: false, detail: (err as Error).message });
-    }
-  }
-  await run({ cmd: ['git', 'worktree', 'prune'] });
-  for (const w of skippedDirty) {
-    report.push({ path: w.path, branch: w.branch, ok: false, detail: `skipped: ${w.dirty} uncommitted changes` });
-  }
-  return report;
 }
 
 export class HttpError extends Error {

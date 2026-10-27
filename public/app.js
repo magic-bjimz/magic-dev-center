@@ -1,7 +1,9 @@
+import { setBunzEnabled, startBunz } from './bunz.js';
+
 const $ = (sel) => document.querySelector(sel);
 const REFRESH_MS = 2 * 60 * 1000;
 
-const state = { repoRoot: '', viewer: '', prs: null, worktrees: [], sizes: {}, linear: null };
+const state = { repoRoot: '', viewer: '', busy: new Map(), prs: null, worktrees: [], sizes: {}, linear: null };
 
 // localStorage
 
@@ -131,6 +133,18 @@ async function loadServices() {
 
 const CI_TONE = { SUCCESS: 'good', FAILURE: 'bad', ERROR: 'bad', PENDING: 'warn', EXPECTED: 'warn' };
 const REVIEW_LABEL = { APPROVED: ['Approved', 'good'], CHANGES_REQUESTED: ['Changes requested', 'bad'] };
+const MY_REVIEW_LABEL = {
+  APPROVED: 'You approved',
+  CHANGES_REQUESTED: 'You requested changes',
+  COMMENTED: 'You commented',
+  DISMISSED: 'Your review was dismissed',
+};
+
+function myReviewBadge({ review }) {
+  if (!review) return null;
+  const label = MY_REVIEW_LABEL[review.state] ?? `You reviewed (${review.state.toLowerCase()})`;
+  return badge(`${label} · ${ago(review.submittedAt)}`, 'mine', new Date(review.submittedAt).toLocaleString());
+}
 
 function prRow({ pr, section }) {
   const hidden = store.hidden().includes(pr.number);
@@ -139,6 +153,7 @@ function prRow({ pr, section }) {
   const ciFailing = pr.ci === 'FAILURE' || pr.ci === 'ERROR';
 
   const badges = [
+    myReviewBadge({ review: pr.myReview }),
     pr.isDraft && badge('Draft'),
     pr.ci && badge(`CI ${pr.ci.toLowerCase()}`, CI_TONE[pr.ci] ?? 'neutral'),
     REVIEW_LABEL[pr.reviewDecision] && badge(...REVIEW_LABEL[pr.reviewDecision]),
@@ -149,7 +164,8 @@ function prRow({ pr, section }) {
 
   const actions = [];
   if (pr.author !== state.viewer) {
-    actions.push(claudeButton({ label: 'Review', folder, prompt: `Review PR #${pr.number} (${pr.url}).` }));
+    const reviewLabel = pr.myReview ? 'Re-review' : 'Review';
+    actions.push(claudeButton({ label: reviewLabel, folder, prompt: `Use \`/review-like bjimz #${pr.number}\`` }));
   } else {
     actions.push(
       claudeButton({ label: 'Address review', folder, prompt: `Address the review feedback on PR #${pr.number} (${pr.url}).` }),
@@ -173,14 +189,14 @@ function prRow({ pr, section }) {
 
   return el(
     'div',
-    { class: `row ${hidden ? 'is-hidden' : ''}` },
+    { class: `row stacked ${hidden ? 'is-hidden' : ''}` },
     el(
       'div',
       { class: 'row-main' },
-      el('a', { href: pr.url, target: '_blank', rel: 'noreferrer', class: 'title' }, `#${pr.number} ${pr.title}`),
+      el('a', { href: pr.url, target: '_blank', rel: 'noreferrer', class: 'title', title: pr.title }, `#${pr.number} ${pr.title}`),
       el('div', { class: 'meta' }, el('span', { class: 'muted' }, `${pr.author} · ${ago(pr.updatedAt)}`), badges),
+      el('div', { class: 'row-actions' }, actions),
     ),
-    el('div', { class: 'row-actions' }, actions),
   );
 }
 
@@ -197,6 +213,7 @@ function renderPrs() {
   const sections = [
     ['Mine', 'mine', state.prs.mine],
     ['Review requested', 'review', state.prs.review],
+    ['Reviewed by me', 'reviewed', state.prs.reviewed],
     ['Pinned', 'pinned', state.prs.pinned],
   ].map(([label, key, prs]) => {
     const rows = prs
@@ -294,14 +311,19 @@ function renderWorktrees() {
       w.stale && badge('stale', 'bad'),
     ];
     const size = formatBytes(state.sizes[w.path]);
+    const busy = state.busy.get(w.path);
     const actions = [];
-    if (!w.missing) actions.push(claudeButton({ label: 'Open in Claude', folder: w.path }));
-    if (!w.isMain) {
-      actions.push(el('button', { type: 'button', class: 'btn danger-outline', onclick: () => removeWorktree(w) }, 'Deep remove'));
+    if (busy) {
+      actions.push(el('span', { class: `status ${busy.tone}` }, busy.tone === 'working' && el('i', { class: 'spinner' }), busy.label));
+    } else {
+      if (!w.missing) actions.push(claudeButton({ label: 'Open in Claude', folder: w.path }));
+      if (!w.isMain) {
+        actions.push(el('button', { type: 'button', class: 'btn danger-outline', onclick: () => removeWorktree(w) }, 'Deep remove'));
+      }
     }
     return el(
       'div',
-      { class: 'row' },
+      { class: `row ${busy ? 'is-busy' : ''}` },
       el(
         'div',
         { class: 'row-main' },
@@ -338,22 +360,55 @@ async function removeWorktree(w) {
     w.dirty > 0 && el('p', { class: 'error' }, `${w.dirty} uncommitted changes will be lost.`),
   );
   if (!(await confirmDialog({ title: 'Deep remove worktree?', body, okLabel: 'Remove' }))) return;
+  const result = await removeWithStatus({ w, requireClean: false });
+  flash(result.detail, !result.ok);
+  await finishBusy();
+}
+
+function setBusy(path, label, tone) {
+  state.busy.set(path, { label, tone });
+  renderWorktrees();
+}
+
+async function removeWithStatus({ w, requireClean }) {
+  setBusy(w.path, 'Removing...', 'working');
   try {
-    const { steps } = await api('/api/worktrees/remove', { method: 'POST', body: JSON.stringify({ path: w.path }) });
-    flash(steps.join('\n'));
+    const { steps } = await api('/api/worktrees/remove', { method: 'POST', body: JSON.stringify({ path: w.path, requireClean }) });
+    setBusy(w.path, 'Removed', 'done');
+    return { ok: true, detail: steps.join('\n') };
   } catch (err) {
-    flash(err.message, true);
+    setBusy(w.path, err.message, 'failed');
+    return { ok: false, detail: err.message };
   }
+}
+
+// Leaves the done/failed labels up briefly so the result is visible before rows disappear.
+async function finishBusy() {
+  await new Promise((r) => setTimeout(r, 1200));
   await loadWorktrees();
+  state.busy.clear();
+  renderWorktrees();
+}
+
+function setPruneButton({ label, progress }) {
+  const button = $('#prune');
+  button.disabled = label !== null;
+  button.replaceChildren(label === null ? 'Auto-prune' : el('span', {}, el('i', { class: 'spinner' }), label));
+  const bar = $('#prune-progress');
+  bar.hidden = progress === null;
+  if (progress !== null) bar.value = progress;
 }
 
 async function runPrune() {
+  setPruneButton({ label: 'Checking...', progress: null });
   let preview;
   try {
     preview = await api('/api/worktrees/prune-preview');
   } catch (err) {
+    setPruneButton({ label: null, progress: null });
     return flash(err.message, true);
   }
+  setPruneButton({ label: null, progress: null });
   if (!preview.remove.length) {
     const extra = preview.skippedDirty.length ? ` ${preview.skippedDirty.length} stale but dirty, left alone.` : '';
     return flash(`Nothing to prune.${extra}`);
@@ -367,13 +422,21 @@ async function runPrune() {
     preview.skippedDirty.length > 0 && worktreeList(preview.skippedDirty),
   );
   if (!(await confirmDialog({ title: `Prune ${preview.remove.length} worktree(s)?`, body, okLabel: 'Prune' }))) return;
-  try {
-    const { report } = await api('/api/worktrees/prune', { method: 'POST', body: '{}' });
-    flash(report.map((r) => `${r.ok ? 'OK' : 'SKIP'} ${r.branch ?? r.path}: ${r.detail}`).join('\n'), report.some((r) => !r.ok));
-  } catch (err) {
-    flash(err.message, true);
+
+  const total = preview.remove.length;
+  for (const w of preview.remove) setBusy(w.path, 'Queued', 'queued');
+  const report = [];
+  for (const [i, w] of preview.remove.entries()) {
+    setPruneButton({ label: `Pruning ${i + 1} of ${total}...`, progress: i / total });
+    // requireClean: the server rechecks, in case changes appeared after the preview.
+    const result = await removeWithStatus({ w, requireClean: true });
+    report.push(`${result.ok ? 'OK' : 'FAILED'} ${w.branch ?? w.path}: ${result.detail.replace(/\n/g, '; ')}`);
   }
-  await loadWorktrees();
+  for (const w of preview.skippedDirty) report.push(`SKIPPED ${w.branch ?? w.path}: ${w.dirty} uncommitted changes`);
+  setPruneButton({ label: 'Refreshing...', progress: 1 });
+  flash(report.join('\n'), report.some((line) => !line.startsWith('OK')));
+  await finishBusy();
+  setPruneButton({ label: null, progress: null });
 }
 
 async function loadWorktrees() {
@@ -486,6 +549,23 @@ function flash(message, isError = false) {
   }, 8000);
 }
 
+function setupBunz() {
+  let enabled = true;
+  try {
+    enabled = localStorage.getItem('mdc.bunz') !== 'off';
+  } catch {}
+  const toggle = $('#bunz-toggle');
+  toggle.checked = enabled;
+  setBunzEnabled(enabled);
+  startBunz();
+  toggle.addEventListener('change', () => {
+    setBunzEnabled(toggle.checked);
+    try {
+      localStorage.setItem('mdc.bunz', toggle.checked ? 'on' : 'off');
+    } catch {}
+  });
+}
+
 async function refreshAll() {
   $('#refresh').disabled = true;
   await Promise.all([loadServices(), loadWorktrees().then(() => Promise.all([loadPrs(), loadLinear()]))]);
@@ -501,6 +581,7 @@ async function init() {
   $('#refresh').addEventListener('click', refreshAll);
   $('#show-hidden').addEventListener('change', renderPrs);
   $('#prune').addEventListener('click', runPrune);
+  setupBunz();
   await refreshAll();
   setInterval(refreshAll, REFRESH_MS);
 }

@@ -23,6 +23,7 @@ async function graphql({ query }: { query: string }) {
 const PR_FIELDS = `
   number title url isDraft headRefName reviewDecision mergeable updatedAt state
   author { login }
+  latestReviews(first: 30) { nodes { author { login } state submittedAt } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
   timelineItems(itemTypes: [DEPLOYED_EVENT], last: 5) {
     nodes { ... on DeployedEvent { deployment { environment latestStatus { environmentUrl state } } } }
@@ -40,6 +41,7 @@ type RawPr = {
   updatedAt: string;
   state: string;
   author: { login: string } | null;
+  latestReviews: { nodes: { author: { login: string } | null; state: string; submittedAt: string }[] };
   commits: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
   timelineItems: {
     nodes: { deployment: { environment: string; latestStatus: { environmentUrl: string; state: string } | null } }[];
@@ -54,8 +56,10 @@ function previewUrl({ pr }: { pr: RawPr }) {
   return app?.latestStatus?.environmentUrl ?? null;
 }
 
-function shapePr({ pr }: { pr: RawPr }) {
+function shapePr({ pr, viewer }: { pr: RawPr; viewer: string }) {
+  const myReview = pr.latestReviews.nodes.find((r) => r.author?.login === viewer);
   return {
+    myReview: myReview ? { state: myReview.state, submittedAt: myReview.submittedAt } : null,
     number: pr.number,
     title: pr.title,
     url: pr.url,
@@ -72,7 +76,7 @@ function shapePr({ pr }: { pr: RawPr }) {
 }
 
 export async function getPrs({ pinned }: { pinned: number[] }) {
-  const slug = await getRepoSlug();
+  const [slug, viewer] = await Promise.all([getRepoSlug(), getViewerLogin()]);
   const [owner, name] = slug.split('/');
   const pinnedFields = pinned.map((n) => `p${n}: pullRequest(number: ${n}) { ${PR_FIELDS} }`).join('\n');
   const repoBlock = pinned.length ? `repo: repository(owner: "${owner}", name: "${name}") { ${pinnedFields} }` : '';
@@ -80,14 +84,16 @@ export async function getPrs({ pinned }: { pinned: number[] }) {
     query: `query {
       mine: search(query: "repo:${slug} is:pr is:open author:@me", type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
       review: search(query: "repo:${slug} is:pr is:open review-requested:@me", type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
+      reviewed: search(query: "repo:${slug} is:pr is:open reviewed-by:@me -author:@me sort:updated-desc", type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
       ${repoBlock}
     }`,
   });
-  const pinnedPrs = pinned.map((n) => data.repo?.[`p${n}`]).filter(Boolean) as RawPr[];
+  const shape = (prs: RawPr[]) => prs.map((pr) => shapePr({ pr, viewer }));
   return {
-    mine: (data.mine.nodes as RawPr[]).map((pr) => shapePr({ pr })),
-    review: (data.review.nodes as RawPr[]).map((pr) => shapePr({ pr })),
-    pinned: pinnedPrs.map((pr) => shapePr({ pr })),
+    mine: shape(data.mine.nodes),
+    review: shape(data.review.nodes),
+    reviewed: shape(data.reviewed.nodes),
+    pinned: shape(pinned.map((n) => data.repo?.[`p${n}`]).filter(Boolean)),
   };
 }
 

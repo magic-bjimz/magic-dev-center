@@ -14,6 +14,11 @@
   --info: #1d4ed8;
   --info-bg: #e6edfd;
   --neutral-bg: #eef0f3;
+  --mine: #6d28d9;
+  --mine-bg: #efe7ff;
+  --panel-glass: rgb(255 255 255 / 82%);
+  --bunz-sky: linear-gradient(160deg, #fff4e6 0%, #fde7d3 45%, #efe2ff 100%);
+  --bunz-opacity: 0.55;
   color-scheme: light dark;
 }
 
@@ -34,6 +39,11 @@
     --info: #8fb0ff;
     --info-bg: #1b2a4a;
     --neutral-bg: #262a31;
+    --mine: #c4a8ff;
+    --mine-bg: #2e2147;
+    --panel-glass: rgb(26 29 35 / 84%);
+    --bunz-sky: linear-gradient(160deg, #15121f 0%, #1d1530 50%, #2a1a2a 100%);
+    --bunz-opacity: 0.45;
   }
 }
 
@@ -411,5 +421,269 @@ dialog h3 {
 
   .row-actions {
     justify-content: flex-start;
+  }
+}
+
+/* PR rows: buttons get their own line under the badges */
+
+.row.stacked {
+  display: block;
+}
+
+.row.stacked .row-actions {
+  justify-content: flex-start;
+  margin-top: 8px;
+}
+
+.badge.mine {
+  color: var(--mine);
+  background: var(--mine-bg);
+}
+
+/* Busy states for remove and prune */
+
+.row.is-busy .row-main {
+  opacity: 0.6;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status.queued {
+  color: var(--muted);
+}
+
+.status.done {
+  color: var(--good);
+}
+
+.status.failed {
+  color: var(--bad);
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 6px;
+  animation: spin 0.8s linear infinite;
+}
+
+.status .spinner {
+  margin-right: 0;
+}
+
+#prune-progress {
+  width: 100%;
+  height: 6px;
+  margin: -4px 0 8px;
+  accent-color: var(--bad);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Bunz background */
+
+body {
+  background: var(--bunz-sky);
+  background-attachment: fixed;
+  min-height: 100vh;
+}
+
+.top,
+.panel {
+  background: var(--panel-glass);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.top,
+.grid {
+  position: relative;
+  z-index: 1;
+}
+
+.bunz-toggle {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+#bunz {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.bunz-item {
+  position: absolute;
+  opacity: var(--bunz-opacity);
+  will-change: transform;
+}
+
+.bunz-item svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.bunz-item.float {
+  top: 0;
+  animation-name: bunz-rise, bunz-sway;
+  animation-timing-function: linear, ease-in-out;
+  animation-iteration-count: infinite, infinite;
+  animation-direction: normal, alternate;
+}
+
+.bunz-item.twinkle {
+  animation: bunz-twinkle ease-in-out infinite;
+}
+
+.bunz-item.burst {
+  position: fixed;
+  opacity: 1;
+  z-index: 3;
+  animation: bunz-burst 0.9s ease-out forwards;
+}
+
+.bunz-hopper {
+  position: fixed;
+  bottom: 6px;
+  left: 0;
+  width: 72px;
+  height: 72px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  z-index: 2;
+  animation: bunz-run 38s linear infinite;
+}
+
+.bunz-hopper:hover {
+  border: 0;
+}
+
+.bunz-hopper img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  animation: bunz-hop 0.7s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+
+@keyframes bunz-rise {
+  from {
+    transform: translate3d(0, 110vh, 0) rotate(0deg);
+  }
+  to {
+    transform: translate3d(0, -20vh, 0) rotate(var(--spin));
+  }
+}
+
+@keyframes bunz-sway {
+  from {
+    margin-left: calc(var(--sway) * -1);
+  }
+  to {
+    margin-left: var(--sway);
+  }
+}
+
+@keyframes bunz-twinkle {
+  0%,
+  100% {
+    transform: scale(0.4) rotate(0deg);
+    opacity: 0;
+  }
+  50% {
+    transform: scale(1) rotate(45deg);
+    opacity: var(--bunz-opacity);
+  }
+}
+
+@keyframes bunz-burst {
+  from {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 1;
+  }
+  to {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+/* Hops across in the first 35% of the cycle, then waits off screen. */
+@keyframes bunz-run {
+  0% {
+    transform: translateX(-90px);
+  }
+  35% {
+    transform: translateX(calc(100vw + 20px));
+  }
+  100% {
+    transform: translateX(calc(100vw + 20px));
+  }
+}
+
+@keyframes bunz-hop {
+  0%,
+  100% {
+    transform: translateY(0) scaleY(0.94);
+  }
+  50% {
+    transform: translateY(-26px) scaleY(1.04);
+  }
+}
+
+[data-bunz-off] #bunz,
+[data-bunz-off] .bunz-hopper {
+  display: none;
+}
+
+[data-bunz-off] body {
+  background: var(--bg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bunz-item,
+  .bunz-item.float,
+  .bunz-item.twinkle,
+  .bunz-hopper,
+  .bunz-hopper img {
+    animation: none;
+  }
+
+  .bunz-item.twinkle {
+    opacity: var(--bunz-opacity);
+  }
+
+  .bunz-item.float {
+    top: var(--rest-top);
+  }
+
+  .bunz-hopper {
+    left: auto;
+    right: 12px;
   }
 }

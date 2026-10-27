@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { getPrs, getViewerLogin, searchPrs } from './lib/gh';
-import { deepRemove, HttpError, listWorktrees, prune, prunePreview, worktreeSizes } from './lib/git';
+import { deepRemove, HttpError, listWorktrees, prunePreview, worktreeSizes } from './lib/git';
 import { getAssignedIssues } from './lib/linear';
 import { REPO_ROOT } from './lib/run';
 import { getServices } from './lib/services';
@@ -42,12 +42,10 @@ async function handleApi({ req, url }: { req: Request; url: URL }) {
     case 'GET /api/worktrees/prune-preview':
       return prunePreview();
     case 'POST /api/worktrees/remove': {
-      const { path } = (await req.json()) as { path?: string };
+      const { path, requireClean } = (await req.json()) as { path?: string; requireClean?: boolean };
       if (typeof path !== 'string' || !path) throw new HttpError(400, 'path is required');
-      return { steps: await deepRemove({ path }) };
+      return { steps: await deepRemove({ path, requireClean: requireClean === true }) };
     }
-    case 'POST /api/worktrees/prune':
-      return { report: await prune() };
     case 'GET /api/linear':
       return getAssignedIssues();
     case 'GET /api/services':

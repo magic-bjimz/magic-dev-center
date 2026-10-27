@@ -16,6 +16,7 @@
       <h1>MagicDev Center</h1>
       <div id="services" class="services" aria-label="Dev services"></div>
       <div class="top-actions">
+        <label class="bunz-toggle"><input type="checkbox" id="bunz-toggle" checked /> Bunz</label>
         <span id="updated" class="muted"></span>
         <button id="refresh" type="button">Refresh</button>
       </div>
@@ -39,6 +40,7 @@
           <h2>Worktrees</h2>
           <button id="prune" type="button" class="danger-outline">Auto-prune</button>
         </div>
+        <progress id="prune-progress" max="1" value="0" hidden></progress>
         <div id="worktrees" class="list"><p class="muted">Loading...</p></div>
       </section>
 

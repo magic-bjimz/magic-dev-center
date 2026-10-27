@@ -1,8 +1,8 @@
 // Network first for the app shell, cache as a fallback so the window still opens if the
 // server is restarting. API responses are never cached: stale PR or worktree data is worse
 // than an error.
-const CACHE = 'mdc-shell-v1';
-const SHELL = ['/', 'app.js', 'styles.css', 'manifest.webmanifest', 'icon-192.png', 'favicon-32.png'];
+const CACHE = 'mdc-shell-v2';
+const SHELL = ['/', 'app.js', 'bunz.js', 'styles.css', 'manifest.webmanifest', 'icon-192.png', 'favicon-32.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
