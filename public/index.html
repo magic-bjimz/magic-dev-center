@@ -13,22 +13,23 @@
   </head>
   <body>
     <header class="top">
-      <h1>MagicDev Center</h1>
+      <h1><img class="logo" src="favicon-32.png" alt="" />MagicDev Center</h1>
       <div id="services" class="services" aria-label="Dev services"></div>
       <div class="top-actions">
-        <label class="bunz-toggle"><input type="checkbox" id="bunz-toggle" checked /> Bunz</label>
+        <label class="bunz-toggle"><input type="checkbox" id="bunz-toggle" checked /><span data-icon="sparkles"></span> Bunz</label>
         <span id="updated" class="muted"></span>
-        <button id="refresh" type="button">Refresh</button>
+        <button id="refresh" type="button" class="btn"><span data-icon="refresh"></span>Refresh</button>
       </div>
     </header>
 
     <main class="grid">
       <section class="panel" id="prs-panel">
         <div class="panel-head">
-          <h2>Pull requests</h2>
+          <h2><span data-icon="pr"></span>Pull requests</h2>
           <label class="toggle"><input type="checkbox" id="show-hidden" /> Show hidden</label>
         </div>
         <div class="search">
+          <span data-icon="search"></span>
           <input id="pr-search" type="search" placeholder="Search open PRs to pin" autocomplete="off" />
           <ul id="pr-search-results" class="dropdown" hidden></ul>
         </div>
@@ -37,15 +38,15 @@
 
       <section class="panel" id="worktrees-panel">
         <div class="panel-head">
-          <h2>Worktrees</h2>
-          <button id="prune" type="button" class="danger-outline">Auto-prune</button>
+          <h2><span data-icon="branch"></span>Worktrees</h2>
+          <button id="prune" type="button" class="btn danger-outline"><span data-icon="scissors"></span>Auto-prune</button>
         </div>
         <progress id="prune-progress" max="1" value="0" hidden></progress>
         <div id="worktrees" class="list"><p class="muted">Loading...</p></div>
       </section>
 
       <section class="panel" id="linear-panel">
-        <div class="panel-head"><h2>Linear</h2></div>
+        <div class="panel-head"><h2><span data-icon="tickets"></span>Linear</h2></div>
         <div id="linear" class="list"><p class="muted">Loading...</p></div>
       </section>
     </main>
