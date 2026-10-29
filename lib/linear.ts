@@ -1,6 +1,6 @@
 const QUERY = `query {
   viewer {
-    assignedIssues(first: 100, filter: { state: { type: { nin: ["completed", "canceled"] } } }, orderBy: updatedAt) {
+    assignedIssues(first: 100, filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }, orderBy: updatedAt) {
       nodes {
         identifier title url priority priorityLabel updatedAt
         state { name type position }
@@ -10,6 +10,8 @@ const QUERY = `query {
     }
   }
 }`;
+
+const CLOSED_STATE_NAME = /duplicate|cancel/i;
 
 export async function getAssignedIssues() {
   const key = process.env.LINEAR_API_KEY;
@@ -24,5 +26,9 @@ export async function getAssignedIssues() {
     const message = body.errors?.map((e: { message: string }) => e.message).join('; ') ?? res.statusText;
     return { error: message as string, issues: [] };
   }
-  return { error: null, issues: body.data.viewer.assignedIssues.nodes };
+  // Some teams file custom Duplicate or Cancelled states under another type.
+  const issues = body.data.viewer.assignedIssues.nodes.filter(
+    (issue: { state: { name: string } }) => !CLOSED_STATE_NAME.test(issue.state.name),
+  );
+  return { error: null, issues };
 }
