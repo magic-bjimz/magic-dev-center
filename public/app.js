@@ -123,22 +123,24 @@ function claudeLink({ folder, prompt }) {
 	return `claude://code/new?${params.toString()}`;
 }
 
+function labeledIcon(iconName, label) {
+	return [iconName && icon(iconName), el("span", { class: "btn-label" }, label)];
+}
+
 function claudeButton({ label, folder, prompt, iconName = "sparkles" }) {
 	const href = claudeLink({ folder, prompt });
 	return el(
 		"a",
-		{ class: "btn claude", href, title: prompt || `Open ${folder}` },
-		icon(iconName),
-		label,
+		{ class: "btn icon-btn claude", href },
+		labeledIcon(iconName, label),
 	);
 }
 
 function button({ label, iconName, className = "", onclick }) {
 	return el(
 		"button",
-		{ type: "button", class: `btn ${className}`, onclick },
-		iconName && icon(iconName),
-		label,
+		{ type: "button", class: `btn icon-btn ${className}`, onclick },
+		labeledIcon(iconName, label),
 	);
 }
 
@@ -354,13 +356,12 @@ function prRow({ pr, section, reviewState }) {
 			el(
 				"a",
 				{
-					class: "btn",
+					class: "btn icon-btn",
 					href: pr.previewUrl,
 					target: "_blank",
 					rel: "noreferrer",
 				},
-				icon("eye"),
-				"Preview",
+				labeledIcon("eye", "Preview"),
 			),
 		);
 	}
@@ -408,7 +409,7 @@ function prRow({ pr, section, reviewState }) {
 
 	return el(
 		"div",
-		{ class: `row stacked ${hidden ? "is-hidden" : ""}` },
+		{ class: `row ${hidden ? "is-hidden" : ""}` },
 		el(
 			"div",
 			{ class: "row-main" },
@@ -440,8 +441,8 @@ function prRow({ pr, section, reviewState }) {
 				el("span", { class: "slot" }, decisionBadge),
 				el("span", { class: "slot flags" }, flags),
 			),
-			el("div", { class: "row-actions" }, actions),
 		),
+		el("div", { class: "row-actions" }, actions),
 	);
 }
 
@@ -452,7 +453,7 @@ function renderPrs() {
 		target.replaceChildren(errorBox(state.prs.error));
 		return;
 	}
-	const showHidden = $("#show-hidden").checked;
+	const showHidden = $("#show-hidden").getAttribute("aria-pressed") === "true";
 	const hidden = store.hidden();
 	const overrides = store.reviewStates();
 
@@ -737,11 +738,13 @@ async function finishBusy() {
 
 function setPruneButton({ label, progress }) {
 	const button = $("#prune");
-	button.disabled = label !== null;
+	const busy = label !== null;
+	button.disabled = busy;
+	button.classList.toggle("icon-btn", !busy);
 	button.replaceChildren(
-		...(label === null
-			? [icon("scissors"), "Auto-prune"]
-			: [el("i", { class: "spinner" }), label]),
+		...(busy
+			? [el("i", { class: "spinner" }), label]
+			: labeledIcon("scissors", "Auto-prune")),
 	);
 	const bar = $("#prune-progress");
 	bar.hidden = progress === null;
@@ -994,14 +997,89 @@ async function refreshAll() {
 	$("#refresh").disabled = false;
 }
 
+// Each .tab-view is one tab. Add a view (data-tab, data-label, data-tab-icon) to add a tab.
+function setupTabs() {
+	const views = [...document.querySelectorAll(".tab-view")];
+	const nav = $("#tabs");
+	if (!nav || views.length === 0) return;
+
+	let current = views[0].dataset.tab;
+	try {
+		const saved = localStorage.getItem("mdc.tab");
+		if (saved && views.some((view) => view.dataset.tab === saved)) current = saved;
+	} catch {}
+
+	function select(id, { focus = false } = {}) {
+		for (const view of views) view.hidden = view.dataset.tab !== id;
+		for (const btn of nav.querySelectorAll('[role="tab"]')) {
+			const on = btn.dataset.tab === id;
+			btn.setAttribute("aria-selected", on ? "true" : "false");
+			btn.tabIndex = on ? 0 : -1;
+			if (on && focus) btn.focus();
+		}
+		try {
+			localStorage.setItem("mdc.tab", id);
+		} catch {}
+	}
+
+	nav.replaceChildren(
+		...views.map((view) => {
+			const id = view.dataset.tab;
+			view.setAttribute("aria-labelledby", `tab-btn-${id}`);
+			return el(
+				"button",
+				{
+					type: "button",
+					class: "tab",
+					id: `tab-btn-${id}`,
+					role: "tab",
+					"data-tab": id,
+					"aria-controls": view.id,
+					onclick: () => select(id),
+				},
+				icon(view.dataset.tabIcon),
+				el("span", { class: "tab-label" }, view.dataset.label),
+			);
+		}),
+	);
+
+	nav.addEventListener("keydown", (event) => {
+		const buttons = [...nav.querySelectorAll('[role="tab"]')];
+		const index = buttons.findIndex(
+			(btn) => btn.getAttribute("aria-selected") === "true",
+		);
+		if (index < 0) return;
+		let next = index;
+		if (event.key === "ArrowRight") next = (index + 1) % buttons.length;
+		else if (event.key === "ArrowLeft")
+			next = (index - 1 + buttons.length) % buttons.length;
+		else if (event.key === "Home") next = 0;
+		else if (event.key === "End") next = buttons.length - 1;
+		else return;
+		event.preventDefault();
+		select(buttons[next].dataset.tab, { focus: true });
+	});
+
+	select(current);
+}
+
 async function init() {
+	setupTabs();
 	hydrateIcons();
 	const meta = await api("/api/meta");
 	state.repoRoot = meta.repoRoot;
 	state.viewer = meta.viewer;
 	setupSearch();
 	$("#refresh").addEventListener("click", refreshAll);
-	$("#show-hidden").addEventListener("change", renderPrs);
+	$("#show-hidden").addEventListener("click", () => {
+		const btn = $("#show-hidden");
+		const on = btn.getAttribute("aria-pressed") !== "true";
+		btn.setAttribute("aria-pressed", on ? "true" : "false");
+		btn.replaceChildren(
+			...labeledIcon(on ? "eyeOff" : "eye", on ? "Showing hidden" : "Show hidden"),
+		);
+		renderPrs();
+	});
 	$("#prune").addEventListener("click", runPrune);
 	setupBunz();
 	await refreshAll();

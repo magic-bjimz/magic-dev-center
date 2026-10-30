@@ -22,34 +22,59 @@
       </div>
     </header>
 
-    <main class="grid">
-      <section class="panel" id="prs-panel">
-        <div class="panel-head">
-          <h2><span data-icon="pr"></span>Pull requests</h2>
-          <label class="toggle"><input type="checkbox" id="show-hidden" /> Show hidden</label>
-        </div>
-        <div class="search">
-          <span data-icon="search"></span>
-          <input id="pr-search" type="search" placeholder="Search open PRs to pin" autocomplete="off" />
-          <ul id="pr-search-results" class="dropdown" hidden></ul>
-        </div>
-        <div id="prs" class="list"><p class="muted">Loading...</p></div>
-      </section>
+    <nav id="tabs" class="tabs" role="tablist" aria-label="Sections"></nav>
 
-      <section class="panel" id="worktrees-panel">
-        <div class="panel-head">
-          <h2><span data-icon="branch"></span>Worktrees</h2>
-          <button id="prune" type="button" class="btn danger-outline"><span data-icon="scissors"></span>Auto-prune</button>
-        </div>
-        <progress id="prune-progress" max="1" value="0" hidden></progress>
-        <div id="worktrees" class="list"><p class="muted">Loading...</p></div>
-      </section>
+    <main class="stage">
+      <div class="tab-view" id="tab-start" role="tabpanel" data-tab="start" data-label="Start" data-tab-icon="play">
+        <section class="panel" id="linear-panel">
+          <div class="panel-head"><h2><span data-icon="tickets"></span>Linear</h2></div>
+          <div id="linear" class="list"><p class="muted">Loading...</p></div>
+        </section>
+      </div>
 
-      <section class="panel" id="linear-panel">
-        <div class="panel-head"><h2><span data-icon="tickets"></span>Linear</h2></div>
-        <div id="linear" class="list"><p class="muted">Loading...</p></div>
-      </section>
+      <div class="tab-view" id="tab-review" role="tabpanel" data-tab="review" data-label="Review" data-tab-icon="pr" hidden>
+        <section class="panel" id="prs-panel">
+          <div class="panel-head">
+            <h2><span data-icon="pr"></span>Pull requests</h2>
+            <button id="show-hidden" type="button" class="btn icon-btn ghost" aria-pressed="false"><span data-icon="eye"></span><span class="btn-label">Show hidden</span></button>
+          </div>
+          <div class="search">
+            <span data-icon="search"></span>
+            <input id="pr-search" type="search" placeholder="Search open PRs to pin" autocomplete="off" />
+            <ul id="pr-search-results" class="dropdown" hidden></ul>
+          </div>
+          <div id="prs" class="list"><p class="muted">Loading...</p></div>
+        </section>
+      </div>
+
+      <div class="tab-view" id="tab-cleanup" role="tabpanel" data-tab="cleanup" data-label="Clean-up" data-tab-icon="scissors" hidden>
+        <section class="panel" id="worktrees-panel">
+          <div class="panel-head">
+            <h2><span data-icon="branch"></span>Worktrees</h2>
+            <button id="prune" type="button" class="btn icon-btn danger-outline"><span data-icon="scissors"></span><span class="btn-label">Auto-prune</span></button>
+          </div>
+          <progress id="prune-progress" max="1" value="0" hidden></progress>
+          <div id="worktrees" class="list"><p class="muted">Loading...</p></div>
+        </section>
+      </div>
     </main>
+    <script>
+      (function () {
+        var saved = "start";
+        try {
+          saved = localStorage.getItem("mdc.tab") || saved;
+        } catch (e) {}
+        var views = document.querySelectorAll(".tab-view");
+        var known = false;
+        for (var i = 0; i < views.length; i++) {
+          if (views[i].getAttribute("data-tab") === saved) known = true;
+        }
+        if (!known && views[0]) saved = views[0].getAttribute("data-tab");
+        for (var j = 0; j < views.length; j++) {
+          views[j].hidden = views[j].getAttribute("data-tab") !== saved;
+        }
+      })();
+    </script>
 
     <dialog id="confirm">
       <form method="dialog">
