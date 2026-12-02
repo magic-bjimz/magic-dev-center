@@ -11,6 +11,10 @@ BUN="$(command -v bun)"
 DOMAIN="gui/$(id -u)"
 
 write_plist() {
+  local env_arg=""
+  if [[ -f "$APP_DIR/.env" ]]; then
+    env_arg="    <string>--env-file=$APP_DIR/.env</string>"
+  fi
   cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -20,7 +24,7 @@ write_plist() {
   <key>ProgramArguments</key>
   <array>
     <string>$BUN</string>
-    <string>--env-file=$APP_DIR/.env</string>
+$env_arg
     <string>run</string>
     <string>$APP_DIR/server.ts</string>
   </array>

@@ -1,23 +1,19 @@
-# MagicDev Center
+# Magic Dev Center
 
-Local dashboard at http://localhost:4600 for one repo:
+Local dashboard at http://localhost:4600. Lumber Bunz is the worktree page: every worktree of the repos you point it at, and a way to fell the ones that are done.
 
-- PRs I opened or was asked to review, plus pinned PRs (pins live in localStorage).
-- Worktrees with size, uncommitted changes and PR state. Deep remove (worktree + local branch) and auto-prune (PR merged/closed or directory missing, clean only).
-- My open Linear tickets.
-- Dev service ports (app, admin, spellbook, Supabase).
-- Buttons that open Claude Desktop with a prompt via `claude://code/new?q=<prompt>&folder=<path>`.
+A repo path is a seed. Git already knows the worktrees, including ones that live outside the checkout. Add another repo from the page when you want it on the list.
 
 ## Setup
 
-Needs `bun`, `git`, and `gh` (logged in).
+Needs `bun`, `git`, and `gh` (logged in, so a merged PR can mark a worktree stale).
 
 ```bash
-cp .env.example .env   # set MDC_REPO and LINEAR_API_KEY
+cp .env.example .env   # optional: MDC_REPO seeds the first launch
 ./scripts/agent.sh install
 ```
 
-The launchd agent starts the server at login and restarts it if it dies.
+The launchd agent starts the server at login and restarts it if it dies. `MDC_REPO` is read only while `data/repos.json` is missing. After that, the page owns the list.
 
 | Command | Does |
 |---|---|
@@ -26,8 +22,6 @@ The launchd agent starts the server at login and restarts it if it dies.
 | `./scripts/agent.sh logs` | Tail `~/Library/Logs/magic-dev-center.log` |
 | `./scripts/agent.sh uninstall` | Stop and remove the agent |
 
-In a Claude session opened in this folder, `preview_start` with `magic-dev-center` attaches the browser pane to the running server.
-
 ## Safety
 
-The server binds to `127.0.0.1` only. POST requests must come from the page's own origin. Remove and prune only touch paths in `git worktree list`, never the main checkout.
+The server binds to `127.0.0.1` only. POST and DELETE must come from the page's own origin. Chop and fell only touch a path that `git worktree list` currently reports, and never the main checkout. Locked worktrees are left out of fell. A repo whose pull-request lookup fails is not treated as stale.

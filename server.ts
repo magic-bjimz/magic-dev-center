@@ -1,15 +1,12 @@
 import { join } from 'node:path';
-import { getPrs, getViewerLogin, searchPrs } from './lib/gh';
-import { deepRemove, HttpError, listWorktrees, prunePreview, worktreeSizes } from './lib/git';
-import { getAssignedIssues } from './lib/linear';
-import { REPO_ROOT } from './lib/run';
-import { getServices } from './lib/services';
+import { deepRemove, listWorktrees, prunePreview, worktreeSizes } from './lib/git';
+import { HttpError } from './lib/http';
+import { addRepo, getRoots, removeRepo } from './lib/repos';
 
-const PORT = 4600;
+const PORT = Number(process.env.PORT) || 4600;
 const PUBLIC_DIR = join(import.meta.dir, 'public');
 const ALLOWED_HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);
 
-// Blocks other web pages (and DNS rebinding) from calling the delete endpoints.
 function isTrustedRequest({ req }: { req: Request }) {
   const host = req.headers.get('host') ?? '';
   if (!ALLOWED_HOSTS.has(host)) return false;
@@ -18,38 +15,41 @@ function isTrustedRequest({ req }: { req: Request }) {
   return origin !== null && ALLOWED_HOSTS.has(origin.replace(/^http:\/\//, ''));
 }
 
-function parsePinned({ url }: { url: URL }) {
-  return (url.searchParams.get('pinned') ?? '')
-    .split(',')
-    .map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0)
-    .slice(0, 50);
+async function readJson(req: Request) {
+  try {
+    return await req.json();
+  } catch {
+    throw new HttpError(400, 'Expected JSON');
+  }
 }
 
 async function handleApi({ req, url }: { req: Request; url: URL }) {
   const route = `${req.method} ${url.pathname}`;
   switch (route) {
-    case 'GET /api/meta':
-      return { repoRoot: REPO_ROOT, viewer: await getViewerLogin() };
-    case 'GET /api/prs':
-      return getPrs({ pinned: parsePinned({ url }) });
-    case 'GET /api/prs/search':
-      return searchPrs({ q: url.searchParams.get('q') ?? '' });
+    case 'GET /api/repos': {
+      const roots = await getRoots();
+      return { repos: roots, needsSetup: roots.length === 0 };
+    }
+    case 'POST /api/repos': {
+      const { path } = (await readJson(req)) as { path?: string };
+      return { repo: await addRepo({ path: path ?? '' }) };
+    }
+    case 'DELETE /api/repos': {
+      const { root } = (await readJson(req)) as { root?: string };
+      await removeRepo({ root: root ?? '' });
+      return { ok: true };
+    }
     case 'GET /api/worktrees':
-      return listWorktrees();
+      return listWorktrees({ brief: url.searchParams.has('brief') });
     case 'GET /api/worktrees/sizes':
       return worktreeSizes({ force: url.searchParams.has('force') });
     case 'GET /api/worktrees/prune-preview':
       return prunePreview();
     case 'POST /api/worktrees/remove': {
-      const { path, requireClean } = (await req.json()) as { path?: string; requireClean?: boolean };
-      if (typeof path !== 'string' || !path) throw new HttpError(400, 'path is required');
-      return { steps: await deepRemove({ path, requireClean: requireClean === true }) };
+      const body = (await readJson(req)) as { path?: string; requireClean?: boolean; forceLocked?: boolean };
+      if (typeof body.path !== 'string' || !body.path) throw new HttpError(400, 'Path is required');
+      return { steps: await deepRemove({ path: body.path, requireClean: body.requireClean === true, forceLocked: body.forceLocked === true }) };
     }
-    case 'GET /api/linear':
-      return getAssignedIssues();
-    case 'GET /api/services':
-      return getServices();
     default:
       throw new HttpError(404, `No route ${route}`);
   }
@@ -83,4 +83,4 @@ Bun.serve({
   },
 });
 
-console.log(`MagicDev Center on http://localhost:${PORT} (repo ${REPO_ROOT})`);
+console.log(`Magic Dev Center on http://localhost:${PORT}`);

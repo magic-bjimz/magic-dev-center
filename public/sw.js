@@ -1,13 +1,14 @@
 // Network first for the app shell, cache as a fallback so the window still opens if the
 // server is restarting. API responses are never cached: stale PR or worktree data is worse
 // than an error.
-const CACHE = "mdc-shell-v4";
+const CACHE = "mdc-shell-v9";
 const SHELL = [
 	"/",
 	"app.js",
 	"bunz.js",
 	"icons.js",
 	"styles.css",
+	"bunz.png",
 	"manifest.webmanifest",
 	"icon-192.png",
 	"favicon-32.png",

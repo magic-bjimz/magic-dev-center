@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>MagicDev Center</title>
-    <meta name="theme-color" content="#1a1d23" />
+    <title>Lumber Bunz · Magic Dev Center</title>
+    <meta name="theme-color" content="#1d1914" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
@@ -13,68 +13,28 @@
   </head>
   <body>
     <header class="top">
-      <h1><img class="logo" src="favicon-32.png" alt="" />MagicDev Center</h1>
-      <div id="services" class="services" aria-label="Dev services"></div>
+      <div class="brand-lockup">
+        <button type="button" class="bun-btn" aria-label="Bunz chops">
+          <img class="bun" src="bunz.png" alt="" width="512" height="512" />
+        </button>
+        <div class="brand-text">
+          <span class="app-name">Magic Dev Center</span>
+          <strong class="page-name">Lumber Bunz</strong>
+        </div>
+      </div>
+      <nav aria-label="Pages">
+        <a href="/" aria-current="page">Worktrees</a>
+      </nav>
       <div class="top-actions">
-        <label class="bunz-toggle"><input type="checkbox" id="bunz-toggle" checked /><span data-icon="sparkles"></span> Bunz</label>
         <span id="updated" class="muted"></span>
         <button id="refresh" type="button" class="btn"><span data-icon="refresh"></span>Refresh</button>
+        <button id="repos-btn" type="button" class="btn">Repos</button>
       </div>
     </header>
 
-    <nav id="tabs" class="tabs" role="tablist" aria-label="Sections"></nav>
-
-    <main class="stage">
-      <div class="tab-view" id="tab-start" role="tabpanel" data-tab="start" data-label="Start" data-tab-icon="play">
-        <section class="panel" id="linear-panel">
-          <div class="panel-head"><h2><span data-icon="tickets"></span>Linear</h2></div>
-          <div id="linear" class="list"><p class="muted">Loading...</p></div>
-        </section>
-      </div>
-
-      <div class="tab-view" id="tab-review" role="tabpanel" data-tab="review" data-label="Review" data-tab-icon="pr" hidden>
-        <section class="panel" id="prs-panel">
-          <div class="panel-head">
-            <h2><span data-icon="pr"></span>Pull requests</h2>
-            <button id="show-hidden" type="button" class="btn icon-btn ghost" aria-pressed="false"><span data-icon="eye"></span><span class="btn-label">Show hidden</span></button>
-          </div>
-          <div class="search">
-            <span data-icon="search"></span>
-            <input id="pr-search" type="search" placeholder="Search open PRs to pin" autocomplete="off" />
-            <ul id="pr-search-results" class="dropdown" hidden></ul>
-          </div>
-          <div id="prs" class="list"><p class="muted">Loading...</p></div>
-        </section>
-      </div>
-
-      <div class="tab-view" id="tab-cleanup" role="tabpanel" data-tab="cleanup" data-label="Clean-up" data-tab-icon="scissors" hidden>
-        <section class="panel" id="worktrees-panel">
-          <div class="panel-head">
-            <h2><span data-icon="branch"></span>Worktrees</h2>
-            <button id="prune" type="button" class="btn icon-btn danger-outline"><span data-icon="scissors"></span><span class="btn-label">Auto-prune</span></button>
-          </div>
-          <progress id="prune-progress" max="1" value="0" hidden></progress>
-          <div id="worktrees" class="list"><p class="muted">Loading...</p></div>
-        </section>
-      </div>
+    <main id="yard" class="yard">
+      <p class="muted">Loading…</p>
     </main>
-    <script>
-      (function () {
-        var saved = "start";
-        try {
-          saved = localStorage.getItem("mdc.tab") || saved;
-        } catch (e) {}
-        var views = document.querySelectorAll(".tab-view");
-        var known = false;
-        for (var i = 0; i < views.length; i++) {
-          if (views[i].getAttribute("data-tab") === saved) known = true;
-        }
-        if (!known && views[0]) saved = views[0].getAttribute("data-tab");
-        for (var j = 0; j < views.length; j++) {
-          views[j].hidden = views[j].getAttribute("data-tab") !== saved;
-        }
-      })();
-    </script>
 
     <dialog id="confirm">
       <form method="dialog">
@@ -82,7 +42,24 @@
         <div id="confirm-body"></div>
         <div class="dialog-actions">
           <button value="cancel" type="submit">Cancel</button>
-          <button value="ok" type="submit" id="confirm-ok" class="danger">Confirm</button>
+          <button value="ok" type="submit" id="confirm-ok" class="danger">Chop</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="repo-dialog">
+      <form id="repo-form">
+        <h3>Repos</h3>
+        <p class="muted">Add a repository. Git lists every worktree of it, including ones that live outside the checkout.</p>
+        <div id="repo-list"></div>
+        <label class="field">
+          Path
+          <input id="repo-path" type="text" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="/Users/you/src/repo" />
+        </label>
+        <p id="repo-error" class="error" hidden></p>
+        <div class="dialog-actions">
+          <button id="repo-close" type="button">Close</button>
+          <button type="submit" class="primary">Add repo</button>
         </div>
       </form>
     </dialog>
